@@ -916,7 +916,8 @@ function falta(){
  $('boxFi').style.display=p.fi>0?'block':'none';
  const es=$('emStatus');if(es)es.textContent=(p.em>0&&emolaAuto())?'e-Mola automático: ao confirmar, o app procura o SMS de '+mt(p.em)+'.':'';
 }
-async function concluir(){
+async function concluir(){ await consultarLicencaOnline();
+ if(modoConsulta)return toast('Licença expirada ou suspensa. Não é possível registar vendas.');
  const t=totalC(),p=pv();
  if(Math.abs(p.din+p.mp+p.em+p.fi-t)>0.001)return toast('A soma tem de ser '+mt(t));
  let sms=null,semConf=false;
