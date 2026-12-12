@@ -1,12 +1,6 @@
 <!DOCTYPE html>
 <html lang="pt"><head><meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0f766e">
-<link rel="manifest" href="manifest.json">
-<link rel="icon" type="image/png" href="icon-192.png">
-<link rel="apple-touch-icon" href="apple-touch-icon.png">
-<meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Negocius">
 <title>Negocius</title>
 <style>
 :root{--p:#0f766e;--d:#dc2626;--t:#1f2937}
@@ -68,10 +62,10 @@ nav button{font-size:.72rem;line-height:1.3}
 <div id="sp" onclick="fimSplash()"></div><div id="lg"></div><div id="gt"></div><div class="ov" id="ov"><div class="box" id="box"></div></div><div id="toast"></div>
 <script>
 // ===== CONFIGURAÇÃO (edite antes de entregar aos clientes) =====
-const CONTACTO='875335010';   // O SEU WhatsApp/M-Pesa para renovações
+const CONTACTO='84XXXXXXX';   // O SEU WhatsApp/M-Pesa para renovações
 const DIAS_TESTE=15;
 const VERSAO='1.1';
-const EMAIL='suporte.negocius@gmail.com';      // e-mail de suporte (opcional)
+const EMAIL='';      // e-mail de suporte (opcional)
 const HORARIO='';    // horário de atendimento (opcional), ex: Seg-Sáb 8h-18h
 const EMPRESA='Maslow dsvdr Ltd';   // nome mostrado na animação de abertura (corrija aqui a grafia, se precisar)
 const TIPOS={
@@ -80,6 +74,13 @@ const TIPOS={
  bottle:{nome:'Bottle store',plural:'Bottle stores',ic:'🍾',cx:'grade',ex:'Ex: Cerveja 2M, Vinho 750ml'}
 };
 const CHAVE_PUBLICA='BEeo4PolqMDv8wkhX1rhSnMjmaxuMVVz6/5wvu5Z9XhINhMan32KXyUfwBO9e/qDBbMpjlOl1joGuL17q8KXiuk='; // só a chave PÚBLICA: serve para verificar, não para criar licenças
+
+// ===== LICENCIAMENTO ONLINE NEGOCIUS (Supabase) =====
+const SUPABASE_URL='https://dhwkbeykydojbejevmaj.supabase.co';
+const SUPABASE_PUBLISHABLE_KEY='sb_publishable_zDsamaK6XjpozGV533JbNQ_z3n7X28W';
+const LICENCA_URL=SUPABASE_URL+'/functions/v1/negocius-license';
+const TOLERANCIA_OFFLINE_MS=72*60*60*1000; // até 3 dias desde a última confirmação online
+let CloudLic=null, modoConsulta=false;
 
 // ===== UTILITÁRIOS =====
 const $=i=>document.getElementById(i);
@@ -123,11 +124,16 @@ let _db;
 const IDB={
  abrir:()=>_db||(_db=new Promise((ok,er)=>{const r=indexedDB.open('negocius_app',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>ok(r.result);r.onerror=()=>er(r.error)})),
  async get(k){const d=await IDB.abrir();return new Promise(ok=>{const q=d.transaction('kv').objectStore('kv').get(k);q.onsuccess=()=>ok(q.result);q.onerror=()=>ok()})},
- async set(k,v){const d=await IDB.abrir();return new Promise((ok,er)=>{const t=d.transaction('kv','readwrite');t.objectStore('kv').put(v,k);t.oncomplete=ok;t.onerror=()=>er(t.error)})}
+ async set(k,v){if(k==='db'&&modoConsulta)throw new Error('Negocius em modo de consulta: gravação bloqueada.');const d=await IDB.abrir();return new Promise((ok,er)=>{const t=d.transaction('kv','readwrite');t.objectStore('kv').put(v,k);t.oncomplete=ok;t.onerror=()=>er(t.error)})}
 };
 let S,Lic,cart=[],busca='',tab='v',editId=null,verLog=false;
 const vazio=()=>({produtos:[],fiados:[],vendas:[],receb:[],desp:[],log:[],fechos:[],sms:[],cx:null});
-const salvar=()=>IDB.set('db',S).catch(()=>toast('Não foi possível guardar os dados.'));
+const salvar=()=>{if(modoConsulta)return Promise.resolve(false);return IDB.set('db',S).catch(()=>toast('Não foi possível guardar os dados.'))};
+function congelarDadosConsulta(){
+ if(!S||typeof S!=='object')return;
+ const vistos=new WeakSet();
+ (function congelar(o){if(!o||typeof o!=='object'||vistos.has(o))return;vistos.add(o);Object.keys(o).forEach(k=>congelar(o[k]));Object.freeze(o)})(S);
+}
 const log=(tipo,det)=>S.log.push({ts:Date.now(),tipo,det});
 
 // ===== LICENÇA: ID do dispositivo, teste, assinatura digital offline, relógio =====
@@ -153,6 +159,66 @@ async function iniciarLicenca(){
  if(!Lic){Lic={id:await gerarId(),inicio:agora,ultima:agora,exp:0};await IDB.set('lic',Lic)}
  batidoRelogio(agora);
 }
+
+async function consultarLicencaOnline(){
+ try{
+  const respostaHttp=await fetch(LICENCA_URL,{
+   method:'POST',
+   headers:{'Content-Type':'application/json','apikey':SUPABASE_PUBLISHABLE_KEY},
+   body:JSON.stringify({device_id:Lic.id}),
+   cache:'no-store'
+  });
+  const dados=await respostaHttp.json().catch(()=>({}));
+  if(!respostaHttp.ok||!dados.success)throw new Error(dados.error||('HTTP '+respostaHttp.status));
+  CloudLic=dados;
+  const horaServidor=Date.parse(dados.server_time||'');
+  const referencia=Number.isFinite(horaServidor)?horaServidor:Date.now();
+  const fimTeste=Date.parse(dados.trial_expires_at||'');
+  const fimPago=Date.parse(dados.paid_until||'');
+  if(dados.status==='trial'&&Number.isFinite(fimTeste)&&referencia>=fimTeste)CloudLic.status='expired';
+  if(dados.status==='active'&&Number.isFinite(fimPago)&&referencia>=fimPago)CloudLic.status='expired';
+  Lic.cloud={dados:CloudLic,confirmadoEm:Date.now()};
+  await IDB.set('lic',Lic);
+  modoConsulta=(CloudLic.status==='expired'||CloudLic.status==='suspended');
+  if(modoConsulta)congelarDadosConsulta();
+  return true;
+ }catch(err){
+  console.warn('Consulta online da licença indisponível:',err);
+  const cache=Lic.cloud;
+  if(cache&&cache.dados){
+   CloudLic=cache.dados;
+   const decorrido=Date.now()-cache.confirmadoEm;
+   const horaServidor=Date.parse(CloudLic.server_time||'');
+   const horaEstimada=Number.isFinite(horaServidor)?horaServidor+decorrido:Date.now();
+   const fimTeste=Date.parse(CloudLic.trial_expires_at||'');
+   const fimPago=Date.parse(CloudLic.paid_until||'');
+   if(CloudLic.status==='trial'&&Number.isFinite(fimTeste)&&horaEstimada>=fimTeste)CloudLic.status='expired';
+   if(CloudLic.status==='active'&&Number.isFinite(fimPago)&&horaEstimada>=fimPago)CloudLic.status='expired';
+   modoConsulta=(CloudLic.status==='expired'||CloudLic.status==='suspended'||decorrido>TOLERANCIA_OFFLINE_MS);
+   if(modoConsulta)congelarDadosConsulta();
+   return !modoConsulta;
+  }
+  // Sem internet e sem confirmação online anterior: respeita também o prazo local.
+  CloudLic=null;
+  const local=estado();
+  if(local.t==='expirada'||local.t==='relogio'){modoConsulta=true;congelarDadosConsulta()}
+  return false;
+ }
+}
+
+function aplicarModoConsulta(){
+ if(!modoConsulta)return;
+ congelarDadosConsulta();
+ const aviso=$('av');
+ aviso.textContent='LICENÇA EXPIRADA OU SUSPENSA — modo de consulta: pode ver os dados antigos, mas não pode registar alterações.';
+ aviso.style.display='block';
+ const main=$('v');
+ if(main){
+  main.querySelectorAll('button').forEach(b=>{b.disabled=true;b.style.opacity='.45';b.style.cursor='not-allowed'});
+  main.querySelectorAll('input,select,textarea').forEach(c=>{c.disabled=true});
+ }
+ const menu=$('mn');if(menu)menu.disabled=true;
+}
 function batidoRelogio(agora){ // relógio atrasado => bloqueia; senão regista o último acesso
  if(agora<Lic.ultima-300000){Lic.rel=true}else{Lic.rel=false;Lic.ultima=Math.max(Lic.ultima,agora);IDB.set('lic',Lic)}
 }
@@ -169,6 +235,7 @@ async function ativar(p=''){
  if(!exp)return toast('Código inválido para este telemóvel.');
  if(exp<Date.now())return toast('Este código já expirou.');
  Lic.exp=exp;Lic.gate=true;await IDB.set('lic',Lic);toast('Licença ativada ✓');fechar();
+ if(modoConsulta){toast('Licença renovada. A aplicação vai reiniciar para voltar a permitir alterações.');setTimeout(()=>location.reload(),900);return}
  if($('gt').style.display==='flex')passoLicenca();else render();
 }
 function mostrarAviso(){
@@ -271,23 +338,30 @@ async function login(){
  toast('ID ou senha incorretos.');
 }
 function liberar(){logado=true;$('lg').style.display='none';passoLicenca()}
-// Depois do login: se a licença de 90 dias estiver ativa segue; senão pede o código gerado no gerador.
-// No teste grátis mostra uma vez e deixa continuar; com o teste/licença terminados, bloqueia tudo.
+// O Supabase é a fonte principal quando já respondeu. Licença expirada/suspensa mantém consulta dos dados.
 function passoLicenca(){
- const e=estado(),g=$('gt');
+ const g=$('gt');
+ if(CloudLic){
+  modoConsulta=(CloudLic.status==='expired'||CloudLic.status==='suspended');
+  if(modoConsulta)congelarDadosConsulta();
+  g.style.display='none';
+  seguir();
+  return;
+ }
+ const e=estado();
  if(e.t==='ativa'||(e.t==='teste'&&Lic.gate))return seguir();
- const msg={teste:'Teste grátis: faltam '+e.dias+' dia(s). Para continuar depois, envie o ID abaixo e ative com o código de 90 dias.',
-  expirada:Lic.exp?'A licença de 90 dias terminou. Os seus dados estão guardados. Introduza o novo código para voltar a usar o app.':'Os 15 dias de teste terminaram. Os seus dados estão guardados. Introduza o código de ativação para continuar.',
+ const msg={teste:'Teste grátis local: faltam '+e.dias+' dia(s). A ligação ao servidor será confirmada quando houver internet.',
+  expirada:'O teste/licença local terminou. Ligue à internet para consultar a licença do Negocius.',
   relogio:'A data do telemóvel foi atrasada. Acerte a data e a hora para continuar.'}[e.t];
- g.innerHTML='<div class="box"><h3>'+(e.t==='teste'?'🔑 Ativação':'🔒 App bloqueado')+'</h3><p>'+msg+'</p>'+cartaoLic('G')+(e.t==='teste'?'<button class="full g" onclick="continuarTeste()">Continuar o teste ('+e.dias+' dias)</button>':'')+'</div>';
+ g.innerHTML='<div class="box"><h3>🔑 Estado da licença</h3><p>'+msg+'</p>'+cartaoLic('G')+(e.t==='teste'?'<button class="full g" onclick="continuarTeste()">Continuar temporariamente</button>':'')+'</div>';
  g.style.display='flex';
 }
 function continuarTeste(){Lic.gate=true;IDB.set('lic',Lic);seguir()}
 function seguir(){$('gt').style.display='none';render();if(!S.tipo)escolherTipo(true)}
-function vigiar(){
- batidoRelogio(Date.now());mostrarAviso();
- const e=estado();
- if(logado&&(e.t==='expirada'||e.t==='relogio')&&$('gt').style.display!=='flex')passoLicenca();
+async function vigiar(){
+ batidoRelogio(Date.now());
+ await consultarLicencaOnline();
+ if(logado){render();mostrarAviso()}
 }
 function sair(){logado=false;fechar();entrar()}
 function recuperar(){
@@ -532,7 +606,7 @@ function menuCopia(){
  abrir('<h3>💾 Cópia de segurança</h3><p class="m">Última cópia: <b>'+u+'</b>. A cópia inclui produtos, vendas, devedores, caixa, histórico e fotos. Não inclui a senha nem a licença: num telemóvel novo cria-se um acesso novo e pede-se um código novo.</p><button class="full" style="margin-bottom:10px" onclick="exportar()">Exportar cópia</button><button class="full g" style="margin-bottom:10px" onclick="importar()">Importar cópia (substitui os dados deste telemóvel)</button><button class="full g" onclick="fechar()">Fechar</button>');
 }
 function exportar(){
- S.ultimaCopia=Date.now();salvar();
+ if(!modoConsulta){S.ultimaCopia=Date.now();salvar();}
  const txt=JSON.stringify({versao:1,app:'negocius',exportado:new Date().toISOString(),dados:S});
  const nome='negocius-copia-'+new Date().toISOString().slice(0,10)+'.json',b=ponte();
  if(b&&b.exportar){b.exportar(nome,b64txt(txt));return}
@@ -540,6 +614,7 @@ function exportar(){
  setTimeout(()=>URL.revokeObjectURL(a.href),3000);toast('Cópia exportada.');
 }
 function importar(){
+ if(modoConsulta)return toast('Licença expirada ou suspensa: a importação está bloqueada no modo de consulta.');
  const b=ponte();
  if(b&&b.importar)return b.importar();
  const i=document.createElement('input');i.type='file';i.accept='.json,application/json';
@@ -547,6 +622,7 @@ function importar(){
  i.click();
 }
 function aplicarImport(txt){
+ if(modoConsulta)return toast('Licença expirada ou suspensa: não é possível alterar os dados.');
  let o;try{o=JSON.parse(txt)}catch(e){return toast('Ficheiro inválido.')}
  if(!o||o.app!=='negocius'||!o.dados||!Array.isArray(o.dados.produtos))return toast('Este ficheiro não é uma cópia do Negocius.');
  const d=o.dados;window._dadosImp=d;
@@ -556,6 +632,7 @@ function aplicarImport(txt){
   '<label class="m" style="margin-top:8px">Modo</label><select id="iM"><option value="jun">Juntar: acrescenta o que falta e mantém o que já existe</option><option value="sub">Substituir: apaga o que existe nestas partes</option></select><div class="grid"><button class="g" onclick="fechar()">Cancelar</button><button onclick="fecharImport()">Importar</button></div>');
 }
 function fecharImport(){
+ if(modoConsulta)return toast('Licença expirada ou suspensa: não é possível alterar os dados.');
  const d=window._dadosImp,on=id=>$(id).checked,sub=$('iM').value==='sub';
  const uni=(a,n,igual)=>{const r=a.slice();(n||[]).forEach(x=>{if(!r.some(y=>igual(y,x)))r.push(x)});return r};
  const nm=x=>String(x.nome||'').toLowerCase();
@@ -691,9 +768,38 @@ window.onCameraResultado=ok=>{
  if(ok){fechar();scanner(window._camDest||'venda');return}
  abrir('<h3>Câmara sem permissão</h3><p>Sem a câmara não é possível ler códigos de barras. Para ativar: Definições > Permissões > Câmara > Permitir.</p><button class="full" style="margin-bottom:8px" onclick="ponte().abrirDefinicoes()">Abrir definições do app</button><button class="full g" onclick="fechar()">Fechar</button>');
 };
+// ===== SINAL SONORO DO LEITOR DE CÓDIGOS DE BARRAS =====
+let audioScanner=null;
+function prepararAudioScanner(){
+ try{
+  const AudioCtx=window.AudioContext||window.webkitAudioContext;
+  if(!AudioCtx)return;
+  if(!audioScanner)audioScanner=new AudioCtx();
+  if(audioScanner.state==='suspended')audioScanner.resume().catch(()=>{});
+ }catch(e){}
+}
+function bipScanner(){
+ try{
+  if(!audioScanner){
+   const AudioCtx=window.AudioContext||window.webkitAudioContext;
+   if(!AudioCtx)return;
+   audioScanner=new AudioCtx();
+  }
+  if(audioScanner.state==='suspended')audioScanner.resume().catch(()=>{});
+  const osc=audioScanner.createOscillator(),ganho=audioScanner.createGain();
+  osc.type='sine';osc.frequency.setValueAtTime(1800,audioScanner.currentTime);
+  ganho.gain.setValueAtTime(0.0001,audioScanner.currentTime);
+  ganho.gain.exponentialRampToValueAtTime(0.22,audioScanner.currentTime+0.012);
+  ganho.gain.exponentialRampToValueAtTime(0.0001,audioScanner.currentTime+0.11);
+  osc.connect(ganho);ganho.connect(audioScanner.destination);
+  osc.start();osc.stop(audioScanner.currentTime+0.12);
+ }catch(e){}
+}
+
 async function scanner(dest){
  window._scanDest=dest;
  if(pedirCamera(dest))return;
+ prepararAudioScanner(); // desbloqueia o áudio a partir do toque em Ler código
  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)return toast('Este navegador não deixa usar a câmara. Escreva o código ou use um leitor de código de barras.');
  abrir('<h3>📷 Aponte ao código de barras</h3><div style="position:relative"><video id="scV" playsinline muted style="width:100%;border-radius:8px;background:#000"></video><div style="position:absolute;left:8%;right:8%;top:50%;height:2px;background:#ef4444;opacity:.85"></div></div><div id="scMsg" class="m" style="margin:8px 0">A abrir a câmara…</div><div style="display:flex;gap:6px;margin-bottom:8px"><input id="scCod" inputmode="numeric" placeholder="ou escreva o código" style="margin:0"><button class="s" onclick="codigoLido($(\'scCod\').value,true)">Usar</button></div><button class="full g" onclick="pararScanner()">'+(dest==='venda'?'Concluir':'Fechar')+'</button>');
  try{
@@ -721,6 +827,7 @@ function pararScanner(){
 }
 function codigoLido(c,cont){
  c=String(c||'').trim();if(!c)return;
+ bipScanner(); // um bip por leitura válida, sem repetir enquanto o mesmo código permanece diante da câmara
  const dest=(scanAtivo&&scanAtivo.dest)||window._scanDest||'venda',p=achaCod(c);
  if(navigator.vibrate)navigator.vibrate(60);
  if(dest==='stock'){
@@ -1005,18 +1112,26 @@ function fecharCaixa(){
 // ===== ARRANQUE =====
 const ABAS=[['v','🛒 Vender'],['s','📦 Stock'],['p','💲 Preços'],['f','📒 Devedores'],['c','💰 Caixa']];
 function render(){
- {const e=estado();if(logado&&(e.t==='expirada'||e.t==='relogio')){if($('gt').style.display!=='flex')passoLicenca();return}}
+ if(!CloudLic){const e=estado();if(logado&&(e.t==='expirada'||e.t==='relogio')){if($('gt').style.display!=='flex')passoLicenca();return}}
  $('nav').innerHTML=ABAS.map(([k,l])=>'<button class="'+(tab===k?'a':'')+'" onclick="tab=\''+k+'\';render()">'+l.replace(' ','<br>')+'</button>').join('');
  $('v').innerHTML=({v:vender,s:stockTab,p:precosTab,f:fiadoTab,c:caixaTab})[tab]();
  const vv=$('v');if(vv.classList){vv.classList.remove('anim');void vv.offsetWidth;vv.classList.add('anim')}
  const T=TIPOS[S.tipo];$('hs').textContent=(S.negocio&&S.negocio.nome?S.negocio.nome+' • ':'')+(T?T.nome:'');
- mostrarAviso();
+ if(modoConsulta){
+  congelarDadosConsulta();
+  $('av').textContent='LICENÇA EXPIRADA OU SUSPENSA — modo de consulta: pode ver os dados antigos, mas não pode registar alterações.';
+  $('av').style.display='block';
+  $('v').querySelectorAll('button').forEach(b=>{b.disabled=true;b.style.opacity='.45';b.style.cursor='not-allowed'});
+  $('v').querySelectorAll('input,select,textarea').forEach(c=>{c.disabled=true});
+  $('mn').disabled=true;
+ }else{mostrarAviso()}
 }
 splash();
 (async()=>{
  try{
   await iniciarLicenca();
   S=Object.assign(vazio(),await IDB.get('db')||{});
+  await consultarLicencaOnline();
   render();
   if(window._spOk)entrar();
   setInterval(vigiar,60000);
@@ -1024,12 +1139,4 @@ splash();
   document.body.innerHTML='<p style="padding:20px">Este navegador não permite guardar dados. Abra o app no Chrome.</p>';
  }
 })();
-
-if('serviceWorker' in navigator){
-  window.addEventListener('load',()=>{
-    navigator.serviceWorker.register('sw.js').then(r=>{
-      r.addEventListener('updatefound',()=>{const n=r.installing;if(n)n.addEventListener('statechange',()=>{if(n.state==='installed'&&navigator.serviceWorker.controller)toast('Nova versão instalada. Feche e abra o app para atualizar.')})});
-    }).catch(()=>{});
-  });
-}
 </script></body></html>

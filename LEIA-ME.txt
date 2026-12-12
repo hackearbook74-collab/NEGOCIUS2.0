@@ -1,0 +1,33 @@
+NEGOCIUS COMO APP INSTALÁVEL (PWA)
+==================================
+
+O QUE É
+Um site que se instala no ecrã inicial e funciona sem internet depois da primeira abertura, com ícone,
+sem barra do navegador. Não há loja de aplicações nem APK: atualiza-se trocando os ficheiros no alojamento.
+
+1) PÔR NO AR (uma vez)
+O telemóvel só instala PWA a partir de um endereço com https. Ponha TODOS os ficheiros desta pasta
+(index.html, manifest.json, sw.js e os ícones .png) na raiz de um alojamento estático gratuito, por exemplo:
+  - Cloudflare Pages ou Netlify: crie uma conta, "novo site", envie esta pasta.
+  - GitHub Pages: crie um repositório, envie os ficheiros e ative o Pages nas definições.
+Abra depois o endereço no Chrome do telemóvel.
+
+2) INSTALAR NO TELEMÓVEL
+Chrome (Android): menu ⋮ > "Instalar app" (ou "Adicionar ao ecrã principal"). No app, menu ⋮ > "Instalar no ecrã inicial".
+iPhone (Safari): botão Partilhar > "Adicionar ao ecrã principal".
+
+3) LIGAR A IMPRESSORA DE RECIBOS (menu ⋮ > Impressora de recibos)
+  - Bluetooth BLE: só impressoras BLE (Chrome no Android ou no computador). Muitas impressoras baratas usam
+    Bluetooth CLÁSSICO e não aparecem na lista: use o RawBT ou o cabo.
+  - RawBT (Android): instale a app RawBT, emparelhe a impressora nas definições do Bluetooth e escolha-a no RawBT.
+    No Negocius escolha "App RawBT". A versão gratuita do RawBT pode mostrar um aviso.
+  - Cabo USB (OTG): "Cabo USB" e toque em "Ligar impressora".
+  - Porta série: para impressoras ligadas a um computador (Chrome ou Edge).
+  - Impressão do sistema / PDF: funciona em qualquer navegador, também no iPhone (AirPrint).
+Papel de 58 mm (32 colunas) ou 80 mm (48 colunas). Use "Imprimir teste" para conferir os acentos.
+
+COMO É DIFERENTE DO APK
+  - Não lê SMS (o navegador não deixa): na hora de confirmar uma venda por e-Mola cola-se o SMS.
+  - A câmara pede permissão ao Chrome; o app lê EAN-13, EAN-8 e UPC-A por si.
+Os dados ficam ligados ao endereço onde o app foi aberto: use sempre o mesmo endereço e faça cópias de segurança
+(menu ⋮ > Cópia de segurança).
