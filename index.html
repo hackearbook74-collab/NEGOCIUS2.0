@@ -80,6 +80,81 @@ const SUPABASE_URL='https://dhwkbeykydojbejevmaj.supabase.co';
 const SUPABASE_PUBLISHABLE_KEY='sb_publishable_zDsamaK6XjpozGV533JbNQ_z3n7X28W';
 const LICENCA_URL=SUPABASE_URL+'/functions/v1/negocius-license';
  const SYNC_URL=SUPABASE_URL+'/functions/v1/negocius-sync';
+ // ===== SINCRONIZAÇÃO CLOUD NEGOCIUS =====
+let SYNC_TOKEN = null;
+let SYNC_MERCHANT = null;
+let syncEmCurso = false;
+
+async function syncPedido(action, extra = {}) {
+  const resposta = await fetch(SYNC_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'apikey': SUPABASE_PUBLISHABLE_KEY
+    },
+    body: JSON.stringify({
+      action,
+      device_id: Lic.id,
+      token: SYNC_TOKEN,
+      ...extra
+    }),
+    cache: 'no-store'
+  });
+
+  const resultado = await resposta.json();
+
+  if (!resposta.ok || resultado.success === false) {
+    throw new Error(resultado.error || 'Erro de sincronização');
+  }
+
+  return resultado;
+}
+
+async function carregarTokenSync() {
+  SYNC_TOKEN = await IDB.get('sync_token');
+  SYNC_MERCHANT = await IDB.get('sync_merchant');
+}
+
+async function emparelharNegocius(codigo) {
+  const resultado = await syncPedido('pair', { code: codigo });
+
+  SYNC_TOKEN = resultado.token;
+  SYNC_MERCHANT = resultado.merchant_id;
+
+  await IDB.set('sync_token', SYNC_TOKEN);
+  await IDB.set('sync_merchant', SYNC_MERCHANT);
+
+  return resultado;
+}
+
+async function enviarDadosNuvem() {
+  if (!navigator.onLine || !SYNC_TOKEN || syncEmCurso || modoConsulta) return;
+
+  syncEmCurso = true;
+
+  try {
+    await syncPedido('push', { data: S });
+  } catch (e) {
+    console.warn('Sincronização pendente:', e.message);
+  } finally {
+    syncEmCurso = false;
+  }
+}
+
+async function receberDadosNuvem() {
+  if (!navigator.onLine || !SYNC_TOKEN) return false;
+
+  const resultado = await syncPedido('pull');
+
+  if (resultado.data && resultado.version > 0) {
+    S = Object.assign(vazio(), resultado.data);
+    await IDB.set('db', S);
+    render();
+    return true;
+  }
+
+  return false;
+}
 const TOLERANCIA_OFFLINE_MS=72*60*60*1000; // até 3 dias desde a última confirmação online
 let CloudLic=null, modoConsulta=false;
 
