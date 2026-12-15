@@ -407,20 +407,103 @@ async function entrar(){
  :'<div class="box"><h3>Criar o seu acesso</h3><p class="m">Escolha um ID e uma senha. Vai precisar deles sempre que abrir o app.</p><input id="lU" placeholder="ID do comerciante (ex: maria.loja)" autocapitalize="off"><input id="lP" type="password" placeholder="Senha (mínimo 4 caracteres)"><input id="lP2" type="password" placeholder="Repita a senha"><details style="margin-bottom:10px"><summary class="m">Ler os termos de uso e privacidade</summary><div class="m" style="font-size:.8rem">'+termosHtml()+'</div></details><label class="m" style="display:flex;gap:8px;align-items:center;margin-bottom:10px"><input type="checkbox" id="lT" style="width:auto;margin:0"> Li e aceito os termos de uso e privacidade</label><button class="full" onclick="criarAcesso()">Criar e entrar</button></div>';
 }
 async function criarAcesso(){
- const u=$('lU').value.trim().toLowerCase(),s=$('lP').value;
+ const u=$('lU').value.trim().toLowerCase();
+ const s=$('lP').value;
+
  if(u.length<3)return toast('O ID precisa de pelo menos 3 caracteres.');
  if(s.length<4)return toast('A senha precisa de pelo menos 4 caracteres.');
  if(s!==$('lP2').value)return toast('As senhas não coincidem.');
- if(!$('lT').checked)return toast('Aceite os termos de uso e privacidade para continuar.');
- S.termos=Date.now();
- const salt=novoSalt();Ac={id:u,salt,hash:await hashSenha(s,salt)};await IDB.set('acesso',Ac);liberar();
+ if(!$('lT').checked)return toast('Aceite os termos de uso e privacidade.');
+
+ try{
+  S.termos=Date.now();
+
+  const salt=novoSalt();
+  const hash=await hashSenha(s,salt);
+
+  const resposta=await fetch(SUPABASE_URL+'/functions/v1/negocius-license',{
+   method:'POST',
+   headers:{
+    'Content-Type':'application/json',
+    'apikey':SUPABASE_PUBLISHABLE_KEY
+   },
+   body:JSON.stringify({
+    action:'register_account',
+    device_id:Lic.id,
+    username:u,
+    salt:salt,
+    password_hash:hash
+   })
+  });
+
+  const resultado=await resposta.json();
+
+  if(!resposta.ok)throw new Error(resultado.error||'Não foi possível criar a conta.');
+
+  Ac={id:u,salt,hash};
+  await IDB.set('acesso',Ac);
+  liberar();
+
+ }catch(e){
+  toast(e.message);
+ }
 }
 async function login(){
- if(Date.now()<bloqAte)return toast('Muitas tentativas. Aguarde '+Math.ceil((bloqAte-Date.now())/1000)+'s.');
- const u=$('lU').value.trim().toLowerCase(),h=await hashSenha($('lP').value,Ac.salt);
- if(u===Ac.id&&h===Ac.hash){falhas=0;liberar();return}
- if(++falhas>=5){falhas=0;bloqAte=Date.now()+30000}
- toast('ID ou senha incorretos.');
+ if(Date.now()<bloqAte)
+  return toast('Muitas tentativas. Aguarde '+Math.ceil((bloqAte-Date.now())/1000)+'s.');
+
+ const u=$('lU').value.trim().toLowerCase();
+ const s=$('lP').value;
+
+ try{
+  const resposta=await fetch(SUPABASE_URL+'/functions/v1/negocius-license',{
+   method:'POST',
+   headers:{
+    'Content-Type':'application/json',
+    'apikey':SUPABASE_PUBLISHABLE_KEY
+   },
+   body:JSON.stringify({
+    action:'login_account',
+    device_id:Lic.id,
+    username:u,
+    password:s
+   })
+  });
+
+  const resultado=await resposta.json();
+
+  if(!resposta.ok)throw new Error(resultado.error||'ID ou senha incorretos.');
+
+  falhas=0;
+
+  Ac={id:u};
+  await IDB.set('acesso',Ac);
+
+  const licenca=await fetch(SUPABASE_URL+'/functions/v1/negocius-license',{
+   method:'POST',
+   headers:{
+    'Content-Type':'application/json',
+    'apikey':SUPABASE_PUBLISHABLE_KEY
+   },
+   body:JSON.stringify({
+    action:'license',
+    device_id:Lic.id
+   })
+  });
+
+  const estado=await licenca.json();
+  if(!licenca.ok)throw new Error(estado.error||'Não foi possível consultar a licença.');
+
+  CloudLic=estado;
+  liberar();
+
+ }catch(e){
+  if(++falhas>=5){
+   falhas=0;
+   bloqAte=Date.now()+30000;
+  }
+  toast(e.message);
+ }
 }
 function liberar(){logado=true;$('lg').style.display='none';passoLicenca()}
 // O Supabase é a fonte principal quando já respondeu. Licença expirada/suspensa mantém consulta dos dados.
