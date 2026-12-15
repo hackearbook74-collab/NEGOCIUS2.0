@@ -133,7 +133,16 @@ async function enviarDadosNuvem() {
   syncEmCurso = true;
 
   try {
-    await syncPedido('push', { data: S });
+    const versao = Number(await IDB.get('sync_version') || 0);
+
+    const envio = await syncPedido('push', {
+      data: S,
+      expected_version: versao
+    });
+
+    await IDB.set('sync_version', envio.version);
+    await IDB.set('sync_pending', false);
+
   } catch (e) {
     console.warn('Sincronização pendente:', e.message);
   } finally {
@@ -204,7 +213,7 @@ const IDB={
 };
 let S,Lic,cart=[],busca='',tab='v',editId=null,verLog=false;
 const vazio=()=>({produtos:[],fiados:[],vendas:[],receb:[],desp:[],log:[],fechos:[],sms:[],cx:null});
-const salvar=()=>{if(modoConsulta)return Promise.resolve(false);return IDB.set('db',S).catch(()=>toast('Não foi possível guardar os dados.'))};
+const salvar=()=>{if(modoConsulta)return Promise.resolve(false);return IDB.set('db',S).then(()=>IDB.set('sync_pending',true)).catch(()=>{toast('Não foi possível guardar os dados.');return false})};
 function congelarDadosConsulta(){
  if(!S||typeof S!=='object')return;
  const vistos=new WeakSet();
