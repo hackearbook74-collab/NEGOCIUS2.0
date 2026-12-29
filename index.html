@@ -406,7 +406,7 @@ function mostrarRegisto(){
 async function criarAcesso(){
  const email=$('lU').value.trim().toLowerCase();
  const senha=$('lP').value;
- if(!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email))return toast('Introduza um email válido.');
+ if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return toast('Introduza um email válido.');
  if(senha.length<8)return toast('A senha precisa de pelo menos 8 caracteres.');
  if(senha!==$('lP2').value)return toast('As senhas não coincidem.');
  if(!$('lT').checked)return toast('Aceite os termos de uso e privacidade.');
